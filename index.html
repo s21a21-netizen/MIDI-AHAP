@@ -44,14 +44,14 @@
           track.notes.forEach(note => {
             events.push({
               "Event": {
-                "Time": note.time,
+                "Time": Number(note.time.toFixed(3)),
                 "EventType": "HapticContinuous",
-                "EventDuration": note.duration,
+                "EventDuration": Number(note.duration.toFixed(3)),
                 "EventParameters": [
                   // ベロシティ(0〜1)をHapticIntensityにマッピング
-                  { "ParameterID": "HapticIntensity", "ParameterValue": Math.min(Math.max(note.velocity, 0.1), 1.0) },
+                  { "ParameterID": "HapticIntensity", "ParameterValue": Number(Math.min(Math.max(note.velocity, 0.1), 1.0).toFixed(2)) },
                   // 音高(MIDIノート番号 0〜127)をSharpness(0〜1)にマッピング
-                  { "ParameterID": "HapticSharpness", "ParameterValue": Math.min(Math.max(note.midi / 127, 0.0), 1.0) }
+                  { "ParameterID": "HapticSharpness", "ParameterValue": Number(Math.min(Math.max(note.midi / 127, 0.0), 1.0).toFixed(2)) }
                 ]
               }
             });
@@ -64,19 +64,25 @@
         const ahapData = { "Pattern": events };
         const jsonString = JSON.stringify(ahapData, null, 2);
 
-        // ダウンロード処理
-        const blob = new Blob([jsonString], { type: "application/json" });
+        // バイナリ（octet-stream）としてBlobを作成し、勝手に.jsonが付くのを防止
+        const blob = new Blob([jsonString], { type: "application/octet-stream" });
         const url = URL.createObjectURL(blob);
         const a = document.createElement("a");
+        
+        // 元の拡張子を削って確実に .ahap だけにする
+        const baseName = file.name.replace(/\.[^/.]+$/, "");
         a.href = url;
-        a.download = file.name.replace(/\.(mid|midi)$/i, "") + ".ahap";
+        a.download = `${baseName}.ahap`;
+        
+        document.body.appendChild(a);
         a.click();
+        document.body.removeChild(a);
         URL.revokeObjectURL(url);
 
-        status.innerText = "変換完了！ダウンロードされました。";
+        status.innerText = "変換完了！.ahap ファイルがダウンロードされました。";
       } catch (err) {
         console.error(err);
-        status.innerText = "エラーが発生しました。";
+        status.innerText = "エラーが発生しました。MIDIファイルを確認してください。";
       }
     });
   </script>
