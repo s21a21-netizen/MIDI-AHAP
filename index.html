@@ -1,28 +1,97 @@
-// ノートごとの変換処理部分
-midi.tracks.forEach(track => {
-  track.notes.forEach(note => {
-    // 1. 音高（0〜127）を 0.0〜1.0 に正規化
-    const pitchRatio = Math.min(Math.max(note.midi / 127, 0.0), 1.0);
-    
-    // 2. 音階に応じたパラメータ計算
-    // 高音ほど鋭く(Sharpness高)、低音ほど重く(Sharpness低)
-    const sharpness = Number(pitchRatio.toFixed(2));
-    
-    // 低音ほどドッシリ強く(Intensity補正)、高音は少し引き締める
-    const rawIntensity = note.velocity;
-    const intensity = Number(Math.min(Math.max(rawIntensity * (1.2 - pitchRatio * 0.4), 0.1), 1.0).toFixed(2));
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>MIDI to Haptic Pitch Converter</title>
+  <script src="https://unpkg.com/@tonejs/midi"></script>
+  <style>
+    body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; padding: 20px; background: #0d1117; color: #c9d1d9; text-align: center; }
+    .container { max-width: 600px; margin: 0 auto; }
+    .box { border: 2px dashed #30363d; padding: 30px; border-radius: 12px; margin: 20px 0; background: #161b22; }
+    input[type="file"] { display: none; }
+    label { background: #238636; color: #fff; padding: 12px 24px; border-radius: 8px; cursor: pointer; display: inline-block; font-weight: bold; }
+    #status { margin-top: 15px; color: #8b949e; font-size: 14px; }
+  </style>
+</head>
+<body>
 
-    events.push({
-      "Event": {
-        "Time": Number(note.time.toFixed(3)),
-        // 短い音や刻みは HapticTransient（点打音）、伸びる音は HapticContinuous
-        "EventType": note.duration < 0.15 ? "HapticTransient" : "HapticContinuous",
-        "EventDuration": Number(note.duration.toFixed(3)),
-        "EventParameters": [
-          { "ParameterID": "HapticIntensity", "ParameterValue": intensity },
-          { "ParameterID": "HapticSharpness", "ParameterValue": sharpness }
-        ]
+  <div class="container">
+    <h1>MIDI to Haptic Pitch Converter</h1>
+    <p>音階（Pitch）の違いをTaptic Engineの振動音で再現します</p>
+
+    <div class="box">
+      <label for="midiInput">MIDIファイルをアップロード</label>
+      <input type="file" id="midiInput" accept=".mid, .midi">
+      <div id="status">ファイルを選択してください</div>
+    </div>
+  </div>
+
+  <script>
+    document.getElementById('midiInput').addEventListener('change', async (e) => {
+      const file = e.target.files[0];
+      if (!file) return;
+
+      const status = document.getElementById('status');
+      status.innerText = "変換中...";
+
+      try {
+        const arrayBuffer = await file.arrayBuffer();
+        const midi = new Midi(arrayBuffer);
+        const events = [];
+
+        midi.tracks.forEach(track => {
+          track.notes.forEach(note => {
+            // MIDIノート番号(0〜127)から音階を明確に区分け
+            const midiPitch = note.midi;
+            
+            // 音階に応じたSharpnessの超強調マッピング (0.05 〜 1.0)
+            // 低音(ドッシリ重い) と 高音(カリカリ高音) を極端に分けることで音階をくっきり聞こえさせる
+            let sharpness = (midiPitch - 36) / (84 - 36); // C2(36)〜C6(84)を基準に正規化
+            sharpness = Math.min(Math.max(sharpness, 0.05), 1.0);
+
+            // アタック感を強めて「音の聞こえ」をハッキリさせる設定
+            const intensity = Number(Math.min(Math.max(note.velocity * 1.1, 0.2), 1.0).toFixed(2));
+
+            events.push({
+              "Event": {
+                "Time": Number(note.time.toFixed(3)),
+                // 歯切れよく聞こえるようにアタック音(HapticTransient)メインで配置
+                "EventType": note.duration < 0.2 ? "HapticTransient" : "HapticContinuous",
+                "EventDuration": Number(note.duration.toFixed(3)),
+                "EventParameters": [
+                  { "ParameterID": "HapticIntensity", "ParameterValue": intensity },
+                  { "ParameterID": "HapticSharpness", "ParameterValue": Number(sharpness.toFixed(2)) }
+                ]
+              }
+            });
+          });
+        });
+
+        events.sort((a, b) => a.Event.Time - b.Event.Time);
+
+        const ahapData = { "Pattern": events };
+        const jsonString = JSON.stringify(ahapData, null, 2);
+
+        const blob = new Blob([jsonString], { type: "application/octet-stream" });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement("a");
+        const baseName = file.name.replace(/\.[^/.]+$/, "");
+        a.href = url;
+        a.download = `${baseName}.ahap`;
+        
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+        URL.revokeObjectURL(url);
+
+        status.innerText = "変換完了！音階強調版 .ahap が保存されました。";
+      } catch (err) {
+        console.error(err);
+        status.innerText = "エラーが発生しました。";
       }
     });
-  });
-});
+  </script>
+
+</body>
+</html>
