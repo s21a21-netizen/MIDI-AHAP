@@ -1,91 +1,28 @@
-<!DOCTYPE html>
-<html lang="ja">
-<head>
-  <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>MIDI to AHAP Converter</title>
-  <!-- MIDI解析用ライブラリ (tonejs/midi) -->
-  <script src="https://unpkg.com/@tonejs/midi"></script>
-  <style>
-    body { font-family: sans-serif; padding: 20px; background: #121212; color: #fff; text-align: center; }
-    .box { border: 2px dashed #444; padding: 40px; border-radius: 12px; margin: 20px auto; max-width: 400px; background: #1e1e1e; }
-    input[type="file"] { display: none; }
-    label { background: #007aff; padding: 12px 24px; border-radius: 8px; cursor: pointer; display: inline-block; font-weight: bold; }
-    #status { margin-top: 15px; color: #aaa; }
-  </style>
-</head>
-<body>
+// ノートごとの変換処理部分
+midi.tracks.forEach(track => {
+  track.notes.forEach(note => {
+    // 1. 音高（0〜127）を 0.0〜1.0 に正規化
+    const pitchRatio = Math.min(Math.max(note.midi / 127, 0.0), 1.0);
+    
+    // 2. 音階に応じたパラメータ計算
+    // 高音ほど鋭く(Sharpness高)、低音ほど重く(Sharpness低)
+    const sharpness = Number(pitchRatio.toFixed(2));
+    
+    // 低音ほどドッシリ強く(Intensity補正)、高音は少し引き締める
+    const rawIntensity = note.velocity;
+    const intensity = Number(Math.min(Math.max(rawIntensity * (1.2 - pitchRatio * 0.4), 0.1), 1.0).toFixed(2));
 
-  <h1>MIDI to AHAP Converter</h1>
-  <p>MIDIファイルをAppleの触覚パターン(.ahap)に変換します</p>
-
-  <div class="box">
-    <label for="midiInput">MIDIファイルを選択</label>
-    <input type="file" id="midiInput" accept=".mid, .midi">
-    <div id="status">ファイルを選択してください</div>
-  </div>
-
-  <script>
-    document.getElementById('midiInput').addEventListener('change', async (e) => {
-      const file = e.target.files[0];
-      if (!file) return;
-
-      const status = document.getElementById('status');
-      status.innerText = "変換中...";
-
-      try {
-        const arrayBuffer = await file.arrayBuffer();
-        const midi = new Midi(arrayBuffer);
-
-        const events = [];
-
-        // 全トラックのノートを取得してCore Hapticsイベントに変換
-        midi.tracks.forEach(track => {
-          track.notes.forEach(note => {
-            events.push({
-              "Event": {
-                "Time": Number(note.time.toFixed(3)),
-                "EventType": "HapticContinuous",
-                "EventDuration": Number(note.duration.toFixed(3)),
-                "EventParameters": [
-                  // ベロシティ(0〜1)をHapticIntensityにマッピング
-                  { "ParameterID": "HapticIntensity", "ParameterValue": Number(Math.min(Math.max(note.velocity, 0.1), 1.0).toFixed(2)) },
-                  // 音高(MIDIノート番号 0〜127)をSharpness(0〜1)にマッピング
-                  { "ParameterID": "HapticSharpness", "ParameterValue": Number(Math.min(Math.max(note.midi / 127, 0.0), 1.0).toFixed(2)) }
-                ]
-              }
-            });
-          });
-        });
-
-        // 時間順にソート
-        events.sort((a, b) => a.Event.Time - b.Event.Time);
-
-        const ahapData = { "Pattern": events };
-        const jsonString = JSON.stringify(ahapData, null, 2);
-
-        // バイナリ（octet-stream）としてBlobを作成し、勝手に.jsonが付くのを防止
-        const blob = new Blob([jsonString], { type: "application/octet-stream" });
-        const url = URL.createObjectURL(blob);
-        const a = document.createElement("a");
-        
-        // 元の拡張子を削って確実に .ahap だけにする
-        const baseName = file.name.replace(/\.[^/.]+$/, "");
-        a.href = url;
-        a.download = `${baseName}.ahap`;
-        
-        document.body.appendChild(a);
-        a.click();
-        document.body.removeChild(a);
-        URL.revokeObjectURL(url);
-
-        status.innerText = "変換完了！.ahap ファイルがダウンロードされました。";
-      } catch (err) {
-        console.error(err);
-        status.innerText = "エラーが発生しました。MIDIファイルを確認してください。";
+    events.push({
+      "Event": {
+        "Time": Number(note.time.toFixed(3)),
+        // 短い音や刻みは HapticTransient（点打音）、伸びる音は HapticContinuous
+        "EventType": note.duration < 0.15 ? "HapticTransient" : "HapticContinuous",
+        "EventDuration": Number(note.duration.toFixed(3)),
+        "EventParameters": [
+          { "ParameterID": "HapticIntensity", "ParameterValue": intensity },
+          { "ParameterID": "HapticSharpness", "ParameterValue": sharpness }
+        ]
       }
     });
-  </script>
-
-</body>
-</html>
+  });
+});
